@@ -6,10 +6,12 @@ import sqlite3
 import struct
 import time
 import zlib
+from html import escape as html_escape
 from typing import List, Optional
-from fastapi import FastAPI, HTTPException
+from urllib.parse import parse_qs
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
 app = FastAPI(title="Hermes Kanban Viewer", version="1.1.0")
@@ -51,7 +53,46 @@ def _session_ok(cookie_header: str) -> bool:
 
 # ponytail: HTTP Basic over stdlib hmac; session cookie extends login to KANBAN_SESSION_HOURS
 # ponytail: PWA assets are non-secret; allowlisted so browser install/SW fetches work pre-auth
-PWA_PATHS = {"/healthz", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
+PWA_PATHS = {"/healthz", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/login"}
+
+# ponytail: minimal inline login form so a wrong password shows feedback instead of
+# the browser's silent re-prompt (native Basic auth never reports failure)
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0053fd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+<title>Hermes Kanban — sign in</title>
+<style>
+  :root {{ color-scheme: light dark; --accent: #0053fd; }}
+  @media (prefers-color-scheme: dark) {{ :root {{ --accent: #4a84fe; }} }}
+  body {{ margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 14px/1.5 -apple-system, system-ui, sans-serif;
+    background: light-dark(#f6f8fa, #0d1117); color: light-dark(#1f2328, #e6edf3); }}
+  form {{ width: min(320px, 88vw); display: grid; gap: 10px; padding: 24px; border-radius: 12px;
+    background: light-dark(#fff, #161b22); border: 1px solid light-dark(#d0d7de, #30363d); }}
+  h1 {{ font-size: 16px; margin: 0 0 4px; }}
+  input {{ padding: 9px 11px; border-radius: 8px; border: 1px solid light-dark(#d0d7de, #30363d);
+    background: light-dark(#fff, #0d1117); color: inherit; font: inherit; }}
+  button {{ padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }}
+  .err {{ color: light-dark(#b42318, #ff7b72); font-size: 13px; margin: 0; }}
+</style></head><body>
+<form method="post" action="/login">
+  <h1>🐴 Hermes Kanban</h1>
+  <input name="username" autocomplete="username" placeholder="Username" value="{user}" autofocus required>
+  <input name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+  {error}
+  <button type="submit">Sign in</button>
+</form></body></html>"""
+
+
+def _creds_ok(user: str, pw: str) -> bool:
+    return hmac.compare_digest(user, AUTH_USER) and hmac.compare_digest(pw, AUTH_PASS)
+
+
+def _login_page(error: str = "", user: str = "", status: int = 401) -> HTMLResponse:
+    html = LOGIN_PAGE.format(user=html_escape(user, quote=True),
+                             error=f'<p class="err">{html_escape(error)}</p>' if error else "")
+    return HTMLResponse(html, status_code=status)
 
 
 @app.middleware("http")
@@ -63,19 +104,26 @@ async def basic_auth(request, call_next):
     ok = _session_ok(request.headers.get("cookie", ""))
     header = request.headers.get("authorization", "")
     just_authed = False
+    bad_basic = False
     if not ok and header.lower().startswith("basic "):
         try:
             user, _, pw = base64.b64decode(header[6:].strip()).decode().partition(":")
-            ok = hmac.compare_digest(user, AUTH_USER) and hmac.compare_digest(pw, AUTH_PASS)
+            ok = _creds_ok(user, pw)
             just_authed = ok
+            bad_basic = not ok
         except Exception:
             ok = False
+            bad_basic = True
     if not ok:
-        return JSONResponse(
-            {"detail": "Unauthorized"},
-            status_code=401,
-            headers={"WWW-Authenticate": 'Basic realm="Hermes Kanban"'},
-        )
+        # API clients (and anything non-navigational) get JSON; browsers get a form
+        # that reports bad credentials instead of looping the native Basic prompt.
+        if request.url.path.startswith("/api/") or request.method != "GET":
+            return JSONResponse(
+                {"detail": "Unauthorized"},
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="Hermes Kanban"'},
+            )
+        return _login_page("Invalid username or password." if bad_basic else "")
     response = await call_next(request)
     if just_authed:
         exp = int(time.time()) + int(SESSION_HOURS * 3600)
@@ -85,6 +133,26 @@ async def basic_auth(request, call_next):
             path="/", secure=request.url.scheme == "https",
         )
     return response
+
+
+@app.post("/login")
+async def login(request: Request):
+    if not AUTH_PASS:
+        return JSONResponse({"detail": "KANBAN_PASSWORD not configured"}, status_code=503)
+    body = (await request.body()).decode("utf-8", "replace")
+    fields = parse_qs(body)
+    user = (fields.get("username") or [""])[0]
+    pw = (fields.get("password") or [""])[0]
+    if not _creds_ok(user, pw):
+        return _login_page("Invalid username or password.", user=user)
+    exp = int(time.time()) + int(SESSION_HOURS * 3600)
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie(
+        COOKIE_NAME, _sign_session(exp),
+        max_age=int(SESSION_HOURS * 3600), httponly=True, samesite="lax",
+        path="/", secure=request.url.scheme == "https",
+    )
+    return resp
 
 
 
