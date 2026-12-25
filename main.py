@@ -125,49 +125,173 @@ PAGE = """<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Hermes Kanban</title>
-    <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
     <style>
-        html, body { overflow-x: clip; }
-        .scroll-thin::-webkit-scrollbar { height: 10px; width: 8px; }
-        .scroll-thin::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 9999px; }
-        .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+        /* Hermes desktop tokens (active preset: nous) — light + dark auto-follows OS */
+        :root {
+            --bg: #ffffff; --fg: #1f2328; --card: #f6f8fa; --muted: #f6f6f6;
+            --muted-fg: #656d76; --popover: #ffffff; --primary: #0053fd;
+            --primary-fg: #ffffff; --secondary: #deeaff; --accent: #e3edff;
+            --border: #d0d7de; --ring: #0053fd; --destructive: #cf222e;
+            --sidebar-bg: #f6f8fa; --sidebar-border: #d0d7de;
+            --radius: 0.75rem;
+            --font-sans: 'Segoe WPC', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
+            --font-mono: 'JetBrains Mono', 'Cascadia Code', 'DejaVu Sans Mono', ui-monospace, Menlo, Consolas, monospace;
+            color-scheme: light;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0d1117; --fg: #e6edf3; --card: #010409; --muted: #1a1e24;
+                --muted-fg: #7d8590; --popover: #161b22; --primary: #4a84fe;
+                --primary-fg: #161616; --secondary: #1d2e4f; --accent: #17243a;
+                --border: #30363d; --ring: #4a84fe; --destructive: #f85149;
+                --sidebar-bg: #010409; --sidebar-border: #30363d;
+                color-scheme: dark;
+            }
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; overflow-x: clip; }
+        body {
+            background: var(--bg); color: var(--fg); min-height: 100vh;
+            font-family: var(--font-sans); font-size: 14px; line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+        .mono { font-family: var(--font-mono); }
         [x-cloak] { display: none !important; }
+        .wrap { max-width: 1700px; margin: 0 auto; padding: 0 24px; }
+
+        header {
+            position: sticky; top: 0; z-index: 30;
+            background: color-mix(in srgb, var(--sidebar-bg) 88%, transparent);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid var(--sidebar-border);
+        }
+        .bar { height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+        .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .logo {
+            width: 28px; height: 28px; border-radius: 8px; flex: none;
+            background: var(--primary); color: var(--primary-fg);
+            display: grid; place-items: center;
+        }
+        .logo svg { width: 16px; height: 16px; }
+        .name { font-weight: 600; letter-spacing: -0.01em; font-size: 15px; white-space: nowrap; }
+        .live { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted-fg); margin-left: 4px; }
+        .live .dot { width: 6px; height: 6px; border-radius: 999px; background: var(--primary); animation: pulse 2s infinite; }
+        @keyframes pulse { 50% { opacity: .35; } }
+
+        .controls { display: flex; align-items: center; gap: 8px; }
+        .tabs { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 10px; background: var(--muted); border: 1px solid var(--border); }
+        .tab {
+            border: 0; background: transparent; color: var(--muted-fg); cursor: pointer;
+            padding: 5px 12px; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 500;
+            white-space: nowrap;
+        }
+        .tab:hover { color: var(--fg); }
+        .tab.on { background: var(--accent); color: var(--fg); box-shadow: 0 0 0 1px var(--border) inset; }
+        select.board-select {
+            display: none; background: var(--popover); color: var(--fg);
+            border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12px;
+        }
+        .btn {
+            display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+            background: var(--card); color: var(--fg); border: 1px solid var(--border);
+            border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 12px; font-weight: 500;
+        }
+        .btn:hover { background: var(--accent); }
+        .btn:focus-visible, .tab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+        .btn svg { width: 14px; height: 14px; }
+        .spin { animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .banner { background: color-mix(in srgb, var(--destructive) 10%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--destructive) 30%, transparent); }
+        .banner .wrap { padding-top: 10px; padding-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+        .banner svg { width: 16px; height: 16px; color: var(--destructive); flex: none; }
+        .banner strong { font-size: 13px; font-weight: 600; color: var(--destructive); }
+        .banner .ids { font-size: 11px; color: var(--muted-fg); overflow: hidden; text-overflow: ellipsis; }
+
+        main { padding-top: 20px; padding-bottom: 40px; }
+        .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+        .stat { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+        .stat .label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-fg); font-weight: 500; }
+        .stat .val { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+        .board { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 16px; align-items: stretch; }
+        .col {
+            width: 288px; flex: none; display: flex; flex-direction: column;
+            background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+            max-height: calc(100vh - 220px);
+        }
+        .col-head {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            padding: 12px 14px; border-bottom: 1px solid var(--border);
+        }
+        .col-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .col-title h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .dot { width: 6px; height: 6px; border-radius: 999px; flex: none; background: var(--muted-fg); }
+        .count { font-size: 11px; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 6px; background: var(--muted); color: var(--muted-fg); }
+        .col-body { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+
+        .card {
+            background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+            padding: 12px; transition: border-color .12s, background .12s;
+        }
+        .card:hover { border-color: var(--primary); }
+        .card.blocked { border-color: color-mix(in srgb, var(--destructive) 45%, var(--border)); }
+        .card.running { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+        .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+        .tid { font-size: 10px; color: var(--muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .chip { font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 6px; background: var(--muted); color: var(--muted-fg); flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .card h3 { margin: 0; font-size: 13px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+        .high { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); border: 1px solid color-mix(in srgb, var(--destructive) 25%, transparent); }
+        .high i { width: 4px; height: 4px; border-radius: 999px; background: currentColor; }
+        .block-info { margin-top: 6px; font-size: 11px; padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--destructive) 8%, transparent); color: var(--destructive); border: 1px solid color-mix(in srgb, var(--destructive) 20%, transparent); }
+        .err { margin-top: 6px; font-size: 11px; color: var(--muted-fg); background: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+        .time { margin-top: 8px; font-size: 10px; color: var(--muted-fg); }
+        .empty { text-align: center; font-size: 11px; color: var(--muted-fg); padding: 24px 0; user-select: none; }
+
+        ::-webkit-scrollbar { height: 10px; width: 8px; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 9999px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+
+        @media (min-width: 640px) {
+            .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        }
+        @media (max-width: 767px) {
+            .tabs { display: none; }
+            select.board-select { display: block; }
+            .name { font-size: 14px; }
+            .wrap { padding: 0 16px; }
+        }
     </style>
 </head>
-<body class="bg-[#0a0f1c] text-slate-100 min-h-screen antialiased" x-data="kanbanApp()" x-cloak>
+<body x-data="kanbanApp()" x-cloak>
 
-    <header class="sticky top-0 z-30 bg-[#0a0f1c]/85 backdrop-blur border-b border-slate-800/80">
-        <div class="max-w-[1700px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-7 h-7 rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 grid place-items-center shrink-0">
-                    <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" d="M4 6h6M4 12h9M4 18h5"/></svg>
+    <header>
+        <div class="wrap bar">
+            <div class="brand">
+                <div class="logo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" d="M4 6h6M4 12h9M4 18h5"/></svg>
                 </div>
-                <span class="font-semibold tracking-tight text-[15px] truncate">Hermes Kanban</span>
-                <span class="hidden sm:flex items-center gap-1.5 text-[11px] text-emerald-400/90 font-medium ml-1">
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span class="name">Hermes Kanban</span>
+                <span class="live">
+                    <span class="dot"></span>
                     <span x-text="lastSync ? 'synced ' + lastSync : 'live'"></span>
                 </span>
             </div>
 
-            <div class="flex items-center gap-2">
-                <nav class="hidden md:flex items-center gap-1 bg-slate-900/80 border border-slate-800 rounded-lg p-0.5" aria-label="Boards">
+            <div class="controls">
+                <nav class="tabs" aria-label="Boards">
                     <template x-for="b in boards" :key="b">
-                        <button @click="selectBoard(b)"
-                                class="px-3 py-1 rounded-md text-xs font-medium transition whitespace-nowrap"
-                                :class="currentBoard === b ? 'bg-slate-700 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'"
-                                x-text="b"></button>
+                        <button class="tab" :class="currentBoard === b ? 'on' : ''" @click="selectBoard(b)" x-text="b"></button>
                     </template>
                 </nav>
-                <select x-show="boards.length > 0" x-model="currentBoard" @change="fetchTasks()"
-                        class="md:hidden bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                <select class="board-select" x-show="boards.length > 0" x-model="currentBoard" @change="fetchTasks()">
                     <template x-for="b in boards" :key="b">
                         <option :value="b" x-text="b"></option>
                     </template>
                 </select>
-                <button @click="fetchTasks()"
-                        class="inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 active:bg-slate-800 border border-slate-800 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                    <svg class="w-3.5 h-3.5" :class="loading ? 'animate-spin' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6M5 19a9 9 0 0 0 15-4M19 5A9 9 0 0 0 4 9"/></svg>
+                <button class="btn" @click="fetchTasks()">
+                    <svg :class="loading ? 'spin' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6M5 19a9 9 0 0 0 15-4M19 5A9 9 0 0 0 4 9"/></svg>
                     Refresh
                 </button>
             </div>
@@ -175,64 +299,57 @@ PAGE = """<!DOCTYPE html>
     </header>
 
     <template x-if="blockedTasks.length > 0">
-        <div class="bg-amber-500/10 border-b border-amber-500/25">
-            <div class="max-w-[1700px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <svg class="w-4 h-4 text-amber-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.5m0 3.5h.01M10.3 3.9 2.6 17.1A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.9L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-                <span class="text-sm font-medium text-amber-200" x-text="blockedTasks.length + (blockedTasks.length === 1 ? ' task blocked' : ' tasks blocked') + ' — needs attention'"></span>
-                <span class="text-[11px] font-mono text-amber-400/70 truncate" x-text="blockedTasks.map(t => t.id).join(' · ')"></span>
+        <div class="banner">
+            <div class="wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.5m0 3.5h.01M10.3 3.9 2.6 17.1A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.9L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+                <strong x-text="blockedTasks.length + (blockedTasks.length === 1 ? ' task blocked' : ' tasks blocked') + ' — needs attention'"></strong>
+                <span class="ids mono" x-text="blockedTasks.map(t => t.id).join(' · ')"></span>
             </div>
         </div>
     </template>
 
-    <main class="max-w-[1700px] mx-auto px-4 sm:px-6 pt-5 pb-10">
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-5">
+    <main class="wrap">
+        <div class="stats">
             <template x-for="s in stats" :key="s.label">
-                <div class="bg-slate-900/60 border border-slate-800/80 rounded-xl px-3.5 py-2.5">
-                    <div class="text-[11px] uppercase tracking-wider text-slate-500 font-medium" x-text="s.label"></div>
-                    <div class="text-2xl font-semibold tabular-nums mt-0.5" :class="s.tone" x-text="s.value"></div>
+                <div class="stat">
+                    <div class="label" x-text="s.label"></div>
+                    <div class="val" :style="s.style" x-text="s.value"></div>
                 </div>
             </template>
         </div>
 
-        <div class="flex gap-3.5 overflow-x-auto scroll-thin pb-4 items-stretch">
+        <div class="board">
             <template x-for="col in columns" :key="col.id">
-                <section class="w-[272px] sm:w-[288px] shrink-0 bg-slate-900/40 border border-slate-800/70 rounded-xl flex flex-col max-h-[calc(100vh-220px)]">
-                    <div class="flex items-center justify-between px-3.5 py-3 border-b border-slate-800/70">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="col.dot"></span>
-                            <h2 class="text-[11px] font-semibold tracking-widest uppercase text-slate-300 truncate" x-text="col.name"></h2>
+                <section class="col">
+                    <div class="col-head">
+                        <div class="col-title">
+                            <span class="dot" :style="'background:' + col.color"></span>
+                            <h2 x-text="col.name"></h2>
                         </div>
-                        <span class="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-slate-800/80 text-slate-400 tabular-nums" x-text="getTasksByStatus(col.id).length"></span>
+                        <span class="count mono" x-text="getTasksByStatus(col.id).length"></span>
                     </div>
-                    <div class="flex-1 overflow-y-auto scroll-thin p-2.5 space-y-2">
+                    <div class="col-body">
                         <template x-for="t in getTasksByStatus(col.id)" :key="t.id">
-                            <article class="group bg-slate-900 border border-slate-800 rounded-lg p-3 transition hover:border-slate-600/80 hover:bg-slate-900/90"
-                                     :class="t.status === 'blocked' ? 'border-amber-500/40 bg-amber-500/[0.04] hover:border-amber-500/60' : (t.status === 'running' ? 'border-indigo-500/30' : '')">
-                                <div class="flex items-center justify-between gap-2 mb-1.5">
-                                    <span class="text-[10px] font-mono text-slate-500 truncate" x-text="t.id"></span>
-                                    <span class="text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0 truncate max-w-[120px]"
-                                          :class="t.assignee ? 'bg-slate-800 text-slate-300' : 'bg-slate-800/50 text-slate-500'"
-                                          x-text="t.assignee || 'unassigned'"></span>
+                            <article class="card" :class="t.status === 'blocked' ? 'blocked' : (t.status === 'running' ? 'running' : '')">
+                                <div class="card-top">
+                                    <span class="tid mono" x-text="t.id"></span>
+                                    <span class="chip" x-text="t.assignee || 'unassigned'"></span>
                                 </div>
-                                <h3 class="text-[13px] font-medium text-slate-100 leading-snug break-words" x-text="t.title"></h3>
+                                <h3 x-text="t.title"></h3>
                                 <template x-if="t.priority >= 100">
-                                    <div class="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-rose-300 bg-rose-500/10 border border-rose-500/20 rounded px-1.5 py-0.5">
-                                        <span class="w-1 h-1 rounded-full bg-rose-400"></span> High priority
-                                    </div>
+                                    <div class="high"><i></i> High priority</div>
                                 </template>
                                 <template x-if="t.block_kind">
-                                    <div class="mt-2 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2 py-1" x-text="'Blocked: ' + t.block_kind"></div>
+                                    <div class="block-info" x-text="'Blocked: ' + t.block_kind"></div>
                                 </template>
                                 <template x-if="t.last_failure_error">
-                                    <div class="mt-1.5 text-[11px] text-rose-300/90 bg-rose-500/5 border border-rose-500/15 rounded px-2 py-1 line-clamp-2 break-words" x-text="t.last_failure_error"></div>
+                                    <div class="err" x-text="t.last_failure_error"></div>
                                 </template>
-                                <div class="mt-2.5 flex items-center gap-2 text-[10px] text-slate-500" x-show="t.created_at || t.completed_at">
-                                    <span x-text="timeAgo(t.completed_at || t.started_at || t.created_at)"></span>
-                                </div>
+                                <div class="time" x-show="t.created_at || t.completed_at" x-text="timeAgo(t.completed_at || t.started_at || t.created_at)"></div>
                             </article>
                         </template>
                         <template x-if="getTasksByStatus(col.id).length === 0">
-                            <div class="text-center text-[11px] text-slate-600 py-6 select-none">No tasks</div>
+                            <div class="empty">No tasks</div>
                         </template>
                     </div>
                 </section>
@@ -249,14 +366,14 @@ PAGE = """<!DOCTYPE html>
                 lastSync: '',
                 loading: false,
                 columns: [
-                    { id: 'running', name: 'In Progress', dot: 'bg-indigo-400' },
-                    { id: 'triage', name: 'Triage', dot: 'bg-fuchsia-400' },
-                    { id: 'todo', name: 'Todo', dot: 'bg-slate-400' },
-                    { id: 'scheduled', name: 'Scheduled', dot: 'bg-sky-400' },
-                    { id: 'ready', name: 'Ready', dot: 'bg-cyan-400' },
-                    { id: 'blocked', name: 'Blocked', dot: 'bg-amber-400' },
-                    { id: 'review', name: 'Review', dot: 'bg-violet-400' },
-                    { id: 'done', name: 'Done', dot: 'bg-emerald-400' }
+                    { id: 'running', name: 'In Progress', color: 'var(--primary)' },
+                    { id: 'triage', name: 'Triage', color: 'var(--muted-fg)' },
+                    { id: 'todo', name: 'Todo', color: 'var(--muted-fg)' },
+                    { id: 'scheduled', name: 'Scheduled', color: 'var(--muted-fg)' },
+                    { id: 'ready', name: 'Ready', color: 'var(--primary)' },
+                    { id: 'blocked', name: 'Blocked', color: 'var(--destructive)' },
+                    { id: 'review', name: 'Review', color: 'var(--primary)' },
+                    { id: 'done', name: 'Done', color: 'var(--muted-fg)' }
                 ],
                 async init() {
                     try {
@@ -299,12 +416,15 @@ PAGE = """<!DOCTYPE html>
                 },
                 get stats() {
                     const n = s => this.tasks.filter(t => t.status === s).length;
+                    const dim = 'color: var(--muted-fg)';
+                    const plus = 'color: var(--primary)';
+                    const bad = 'color: var(--destructive)';
                     return [
-                        { label: 'Total', value: this.columns.reduce((a, c) => a + n(c.id), 0), tone: 'text-slate-100' },
-                        { label: 'In Progress', value: n('running'), tone: 'text-indigo-300' },
-                        { label: 'Blocked', value: n('blocked'), tone: n('blocked') ? 'text-amber-300' : 'text-slate-400' },
-                        { label: 'Review', value: n('review'), tone: 'text-violet-300' },
-                        { label: 'Done', value: n('done'), tone: 'text-emerald-300' }
+                        { label: 'Total', value: this.columns.reduce((a, c) => a + n(c.id), 0), style: '' },
+                        { label: 'In Progress', value: n('running'), style: plus },
+                        { label: 'Blocked', value: n('blocked'), style: n('blocked') ? bad : dim },
+                        { label: 'Review', value: n('review'), style: n('review') ? plus : dim },
+                        { label: 'Done', value: n('done'), style: dim }
                     ];
                 },
                 timeAgo(ts) {
