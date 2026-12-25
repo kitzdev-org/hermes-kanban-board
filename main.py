@@ -1,11 +1,14 @@
 import base64
 import hmac
+import json
 import os
 import sqlite3
+import struct
+import zlib
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 app = FastAPI(title="Hermes Kanban Viewer", version="1.1.0")
@@ -24,9 +27,13 @@ AUTH_PASS = os.getenv("KANBAN_PASSWORD", "")
 
 
 # ponytail: HTTP Basic over stdlib hmac; swap for session cookie + IdP if multi-user ever arrives
+# ponytail: PWA assets are non-secret; allowlisted so browser install/SW fetches work pre-auth
+PWA_PATHS = {"/healthz", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
+
+
 @app.middleware("http")
 async def basic_auth(request, call_next):
-    if request.url.path == "/healthz":
+    if request.url.path in PWA_PATHS:
         return await call_next(request)
     if not AUTH_PASS:
         return JSONResponse({"detail": "KANBAN_PASSWORD not configured"}, status_code=503)
@@ -119,12 +126,117 @@ def index():
     return PAGE
 
 
+# ponytail: icons drawn in-process (3 white bars on accent) — swap for real artwork if branding lands
+def _icon(size: int) -> bytes:
+    bg = bytes((0x00, 0x53, 0xfd, 255))
+    fg = bytes((255, 255, 255, 255))
+    pad = size * 0.25
+    bar_h = max(2, int(size * 0.075))
+    bars = [0.30, 0.50, 0.70]          # vertical centres
+    widths = [0.30, 0.42, 0.24]        # bar widths as fraction of size
+    raw = bytearray()
+    for y in range(size):
+        raw.append(0)
+        for x in range(size):
+            px = fg if any(
+                abs(y - size * c) <= bar_h / 2 and pad <= x <= pad + size * w
+                for c, w in zip(bars, widths)
+            ) else bg
+            raw += px
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
+
+
+ICONS = {192: _icon(192), 512: _icon(512)}
+
+
+def _icon_response(size: int) -> Response:
+    return Response(ICONS[size], media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/icon-192.png")
+def icon_192():
+    return _icon_response(192)
+
+
+@app.get("/icon-512.png")
+def icon_512():
+    return _icon_response(512)
+
+
+@app.get("/apple-touch-icon.png")
+def apple_touch_icon():
+    return _icon_response(192)
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    data = {
+        "name": "Hermes Kanban",
+        "short_name": "Kanban",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#0053fd",
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ],
+    }
+    return Response(json.dumps(data), media_type="application/manifest+json")
+
+
+SW_JS = """// ponytail: static assets cached, page cached at runtime after auth; API always live
+const CACHE = 'hermes-kanban-v1';
+const SHELL = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).pathname.startsWith('/api/')) return;
+  e.respondWith(
+    fetch(req).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req))
+  );
+});
+"""
+
+
+@app.get("/sw.js")
+def service_worker():
+    return Response(SW_JS, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
 PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0053fd" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Kanban">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icon-192.png" type="image/png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <title>Hermes Kanban</title>
+    <script>
+        if ('serviceWorker' in navigator) {
+            addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+        }
+    </script>
     <script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
     <style>
         /* Hermes desktop tokens (active preset: nous) — light + dark auto-follows OS */
