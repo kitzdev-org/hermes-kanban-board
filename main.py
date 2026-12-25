@@ -373,7 +373,8 @@ PAGE = """<!DOCTYPE html>
                     { id: 'ready', name: 'Ready', color: 'var(--primary)' },
                     { id: 'blocked', name: 'Blocked', color: 'var(--destructive)' },
                     { id: 'review', name: 'Review', color: 'var(--primary)' },
-                    { id: 'done', name: 'Done', color: 'var(--muted-fg)' }
+                    { id: 'done', name: 'Done', color: 'var(--muted-fg)' },
+                    { id: 'archived', name: 'Archived', color: 'var(--muted-fg)' }
                 ],
                 async init() {
                     try {
