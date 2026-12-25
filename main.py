@@ -155,11 +155,11 @@ def index():
                 currentBoard: '',
                 tasks: [],
                 columns: [
+                    { id: 'running', name: 'In Progress' },
                     { id: 'triage', name: 'Triage' },
                     { id: 'todo', name: 'Todo' },
                     { id: 'scheduled', name: 'Scheduled' },
                     { id: 'ready', name: 'Ready' },
-                    { id: 'running', name: 'Running' },
                     { id: 'blocked', name: 'Blocked' },
                     { id: 'review', name: 'Review' },
                     { id: 'done', name: 'Done' }
