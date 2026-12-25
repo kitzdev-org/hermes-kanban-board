@@ -1,0 +1,6 @@
+{
+  "name": "hermes-kanban-board",
+  "private": true,
+  "description": "Open-source reactive Kanban board viewer for Hermes AI agents with blocked alerting.",
+  "repository": "https://github.com/kitzdev-org/hermes-kanban-board"
+}
