@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import struct
+import time
 import zlib
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException
@@ -24,9 +25,31 @@ app.add_middleware(
 BOARDS_DIR = os.getenv("BOARDS_DIR", "/home/hermes/.hermes/kanban/boards")
 AUTH_USER = os.getenv("KANBAN_USER", "hermes")
 AUTH_PASS = os.getenv("KANBAN_PASSWORD", "")
+SESSION_HOURS = float(os.getenv("KANBAN_SESSION_HOURS", "8"))
+COOKIE_NAME = "kanban_session"
+# ponytail: session signing key derived from the password — no new secret to manage
+SESSION_KEY = hmac.new((AUTH_PASS or "").encode(), b"kanban-session-v1", "sha256").digest()
 
 
-# ponytail: HTTP Basic over stdlib hmac; swap for session cookie + IdP if multi-user ever arrives
+def _sign_session(exp: int) -> str:
+    return f"{exp}.{hmac.new(SESSION_KEY, str(exp).encode(), 'sha256').hexdigest()[:32]}"
+
+
+def _session_ok(cookie_header: str) -> bool:
+    for part in cookie_header.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name != COOKIE_NAME:
+            continue
+        exp_s, _, sig = value.partition(".")
+        if not exp_s.isdigit() or not sig:
+            return False
+        if not hmac.compare_digest(sig, _sign_session(int(exp_s)).split(".")[1]):
+            return False
+        return int(exp_s) > int(time.time())
+    return False
+
+
+# ponytail: HTTP Basic over stdlib hmac; session cookie extends login to KANBAN_SESSION_HOURS
 # ponytail: PWA assets are non-secret; allowlisted so browser install/SW fetches work pre-auth
 PWA_PATHS = {"/healthz", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"}
 
@@ -37,12 +60,14 @@ async def basic_auth(request, call_next):
         return await call_next(request)
     if not AUTH_PASS:
         return JSONResponse({"detail": "KANBAN_PASSWORD not configured"}, status_code=503)
-    ok = False
+    ok = _session_ok(request.headers.get("cookie", ""))
     header = request.headers.get("authorization", "")
-    if header.lower().startswith("basic "):
+    just_authed = False
+    if not ok and header.lower().startswith("basic "):
         try:
             user, _, pw = base64.b64decode(header[6:].strip()).decode().partition(":")
             ok = hmac.compare_digest(user, AUTH_USER) and hmac.compare_digest(pw, AUTH_PASS)
+            just_authed = ok
         except Exception:
             ok = False
     if not ok:
@@ -51,7 +76,16 @@ async def basic_auth(request, call_next):
             status_code=401,
             headers={"WWW-Authenticate": 'Basic realm="Hermes Kanban"'},
         )
-    return await call_next(request)
+    response = await call_next(request)
+    if just_authed:
+        exp = int(time.time()) + int(SESSION_HOURS * 3600)
+        response.set_cookie(
+            COOKIE_NAME, _sign_session(exp),
+            max_age=int(SESSION_HOURS * 3600), httponly=True, samesite="lax",
+            path="/", secure=request.url.scheme == "https",
+        )
+    return response
+
 
 
 @app.get("/healthz")
