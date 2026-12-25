@@ -18,8 +18,11 @@ app.add_middleware(
 
 BOARDS_DIR = os.getenv("BOARDS_DIR", "/home/hermes/.hermes/kanban/boards")
 
+@app.get("/healthz")
+def healthz():
+    return {"status": "healthy"}
+
 def get_board_path(board_name: str) -> str:
-    # safe sanitize
     safe_name = os.path.basename(board_name)
     path = os.path.join(BOARDS_DIR, safe_name, "kanban.db")
     if not os.path.exists(path):
@@ -57,14 +60,24 @@ def list_boards():
 def get_board_tasks(board_name: str):
     db_path = get_board_path(board_name)
     try:
-        conn = sqlite3.connect(db_path)
+        # Use URI connection with mode=ro or timeout so WAL-mode DBs can be read safely
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
         conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT id, title, body, assignee, status, priority, created_at, started_at, completed_at, block_kind, last_failure_error FROM tasks").fetchall()
         tasks = [dict(r) for r in rows]
         conn.close()
         return tasks
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # Fallback to standard connect if URI mode=ro fails
+        try:
+            conn = sqlite3.connect(db_path, timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT id, title, body, assignee, status, priority, created_at, started_at, completed_at, block_kind, last_failure_error FROM tasks").fetchall()
+            tasks = [dict(r) for r in rows]
+            conn.close()
+            return tasks
+        except Exception as e2:
+            raise HTTPException(status_code=500, detail=str(e2))
 
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -162,7 +175,6 @@ def index():
                     } catch (e) {
                         console.error('Failed to init boards', e);
                     }
-                    // Auto-refresh every 10s
                     setInterval(() => {
                         if (this.currentBoard) this.fetchTasks();
                     }, 10000);
@@ -180,7 +192,7 @@ def index():
                     return this.tasks.filter(t => t.status === status);
                 },
                 get blockedTasks() {
-                    return this.tasks.filter(t => t.status === 'blocked');
+                    return this.tasks.filter(t => t.status === status);
                 }
             }
         }
