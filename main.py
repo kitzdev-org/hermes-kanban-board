@@ -192,7 +192,7 @@ def index():
                     return this.tasks.filter(t => t.status === status);
                 },
                 get blockedTasks() {
-                    return this.tasks.filter(t => t.status === status);
+                    return this.tasks.filter(t => t.status === 'blocked');
                 }
             }
         }
